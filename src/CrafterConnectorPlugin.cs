@@ -92,8 +92,7 @@ namespace Crafter.Connectors.Cs2
         private ConnectorSettings CurrentSettings() => new ConnectorSettings
         {
             ApiUrl = Config.ApiUrl,
-            // A token pasted in the config wins over the saved one
-            ServerToken = string.IsNullOrWhiteSpace(Config.ServerToken) ? _state.ServerToken ?? "" : Config.ServerToken.Trim(),
+            ServerToken = ConnectorSettings.ResolveToken(Config.ServerToken, _state.ServerToken),
             PollIntervalSeconds = Config.PollIntervalSeconds,
             OnlineOnly = Config.OnlineOnly,
             CommandDelayMs = Config.CommandDelayMs,
