@@ -21,6 +21,10 @@ namespace Crafter.Connectors.Core
         public int EffectivePollSeconds => PollIntervalSeconds < 5 ? 5 : PollIntervalSeconds;
 
         public int EffectiveCommandDelayMs => CommandDelayMs < 0 ? 0 : CommandDelayMs;
+
+        /// <summary>A token pasted in the config wins over the one saved by the connect command.</summary>
+        public static string ResolveToken(string? configured, string? saved) =>
+            string.IsNullOrWhiteSpace(configured) ? saved ?? "" : configured!.Trim();
     }
 
     /// <summary>A player currently on the game server.</summary>

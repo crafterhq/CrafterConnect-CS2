@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -70,12 +71,27 @@ namespace Crafter.Connectors.Core
         private volatile bool _revoked;
 
         public DeliveryService(IGameAdapter game, Func<ConnectorSettings> settings)
+            : this(game, settings, null)
+        {
+        }
+
+        /// <summary>Sends API requests through <paramref name="handler"/> (tests pass a fake API); null = the default.</summary>
+        public DeliveryService(IGameAdapter game, Func<ConnectorSettings> settings, HttpMessageHandler? handler)
         {
             _game = game;
             _settings = settings;
-            _api = new CrafterApiClient(settings, $"CrafterConnector/{game.PluginVersion} ({game.Game}; {game.Platform})");
+            _api = new CrafterApiClient(settings, UserAgent(game), handler);
             _journal = new ExecutedJournal(game.DataDirectory);
         }
+
+        public static string UserAgent(IGameAdapter game) =>
+            $"CrafterConnector/{game.PluginVersion} ({game.Game}; {game.Platform})";
+
+        /// <summary>Retry delay after a failed cycle: 5 s, doubling, at most 5 min (protocol section 4.5).</summary>
+        public static TimeSpan NextBackoff(TimeSpan current) =>
+            current <= TimeSpan.Zero
+                ? TimeSpan.FromSeconds(5)
+                : TimeSpan.FromTicks(Math.Min(current.Ticks * 2, MaxBackoff.Ticks));
 
         public bool IsRunning => _loop != null && !_loop.IsCompleted;
 
@@ -157,11 +173,9 @@ namespace Crafter.Connectors.Core
                     _game.LogError("[Crafter] The server token was revoked (server removed or reconnected). Run the connect command with a new link code.");
                     return;
                 }
-                catch (Exception error) when (error is RateLimitedException || error is System.Net.Http.HttpRequestException || error is TaskCanceledException)
+                catch (Exception error) when (error is RateLimitedException || error is HttpRequestException || error is TaskCanceledException)
                 {
-                    _backoff = _backoff == TimeSpan.Zero
-                        ? TimeSpan.FromSeconds(5)
-                        : TimeSpan.FromTicks(Math.Min(_backoff.Ticks * 2, MaxBackoff.Ticks));
+                    _backoff = NextBackoff(_backoff);
                     delay = _backoff > delay ? _backoff : delay;
                     _game.LogWarning($"[Crafter] API unreachable ({error.GetType().Name}); retrying in {(int)delay.TotalSeconds}s.");
                 }
@@ -185,7 +199,8 @@ namespace Crafter.Connectors.Core
             }
         }
 
-        private async Task CycleAsync(CancellationToken token)
+        /// <summary>One delivery cycle: events, pending acks, poll, run, ack. Public so tests can drive it step by step.</summary>
+        public async Task CycleAsync(CancellationToken token)
         {
             var settings = _settings();
             var online = await _game.GetOnlinePlayersAsync().ConfigureAwait(false);

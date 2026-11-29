@@ -35,7 +35,7 @@ namespace Crafter.Connectors.Core
             foreach (var ch in value)
             {
                 if (ch == '"' || ch == '\'' || ch == ';' || ch == '\\' || char.IsControl(ch)) return false;
-                if (ch == ' ' || ch == ' ' || ch == '\u0085') return false;
+                if (ch == '\u2028' || ch == '\u2029' || ch == '\u0085') return false; // Unicode line breaks
             }
             return true;
         }

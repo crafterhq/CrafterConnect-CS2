@@ -48,9 +48,16 @@ namespace Crafter.Connectors.Core
         private readonly Func<ConnectorSettings> _settings;
 
         public CrafterApiClient(Func<ConnectorSettings> settings, string userAgent)
+            : this(settings, userAgent, null)
+        {
+        }
+
+        /// <summary>Sends requests through <paramref name="handler"/> (tests pass a fake API); null = the default handler.</summary>
+        public CrafterApiClient(Func<ConnectorSettings> settings, string userAgent, HttpMessageHandler? handler)
         {
             _settings = settings;
-            _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            _http = handler == null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+            _http.Timeout = TimeSpan.FromSeconds(30);
             _http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
         }
 
