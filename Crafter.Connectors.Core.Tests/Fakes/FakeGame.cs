@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace Crafter.Connectors.Core.Tests.Fakes
 {
     /// <summary>A game server without a game: online players, a console that records commands, captured logs.</summary>
-    public sealed class FakeGame : IGameAdapter, IDisposable
+    public sealed class FakeGame : IGameAdapter, IConsoleProvider, IDisposable
     {
         private readonly object _lock = new object();
         private readonly List<string> _executed = new List<string>();
@@ -30,6 +30,14 @@ namespace Crafter.Connectors.Core.Tests.Fakes
 
         /// <summary>When set, every game-thread call throws <see cref="GameBusyException"/> (hibernating server).</summary>
         public bool Busy { get; set; }
+
+        /// <summary>Console capability (opt-in like the real adapters).</summary>
+        public bool ConsoleEnabled { get; set; }
+
+        /// <summary>What console.exec prints for a command.</summary>
+        public Func<string, IReadOnlyList<string>> ConsoleLines { get; set; } = command => new[] { "ran " + command };
+
+        public List<string> ConsoleCommands { get; } = new List<string>();
 
         public string? SavedToken { get; private set; }
         public string? SavedServerId { get; private set; }
@@ -82,6 +90,13 @@ namespace Crafter.Connectors.Core.Tests.Fakes
         {
             if (Busy) throw new GameBusyException();
             return Task.FromResult(Info);
+        }
+
+        public Task<ConsoleOutput> RunConsoleAsync(string command)
+        {
+            if (Busy) throw new GameBusyException();
+            lock (_lock) ConsoleCommands.Add(command);
+            return Task.FromResult(new ConsoleOutput { Lines = ConsoleLines(command) });
         }
 
         public void SaveToken(string serverToken, string serverId)

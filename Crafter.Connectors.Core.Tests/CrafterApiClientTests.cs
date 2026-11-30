@@ -57,8 +57,8 @@ namespace Crafter.Connectors.Core.Tests
             Assert.Equal("cs2", (string?)body["game"]);
             Assert.Equal("counterstrikesharp", (string?)body["platform"]);
             Assert.Equal("1.0.0", (string?)body["pluginVersion"]);
-            Assert.Equal(2, (int?)body["protocol"]);
-            Assert.Equal("http_poll", (string?)body["transport"]);
+            Assert.Equal(3, (int?)body["protocol"]);
+            Assert.Equal("ws", (string?)body["transport"]);
             Assert.Equal("Main", (string?)body["server"]!["name"]);
             Assert.Equal("203.0.113.10", (string?)body["server"]!["host"]);
             Assert.Equal(27015, (int?)body["server"]!["port"]);
@@ -121,8 +121,38 @@ namespace Crafter.Connectors.Core.Tests
             var request = Assert.Single(_api.Requests);
             Assert.Equal("/plugin/v2/commands", request.Path);
             Assert.Equal("50", request.QueryValue("limit"));
-            Assert.Equal("0", request.QueryValue("wait"));
+            Assert.Equal("25", request.QueryValue("wait"));
             Assert.Null(request.QueryValue("players"));
+        }
+
+        [Fact]
+        public async Task Connect_with_the_http_transport_says_http_poll()
+        {
+            _settings.Transport = "http";
+            await Connect("K7QM-4XPD");
+
+            var body = Assert.Single(_api.RequestsTo("/plugin/v2/connect")).Json!;
+            Assert.Equal(3, (int?)body["protocol"]);
+            Assert.Equal("http_poll", (string?)body["transport"]);
+        }
+
+        [Theory]
+        [InlineData(0, "0")]
+        [InlineData(10, "10")]
+        [InlineData(60, "25")]
+        [InlineData(-5, "0")]
+        public async Task Poll_wait_is_clamped_to_the_long_poll_range(int wait, string expected)
+        {
+            await _client.PollAsync(null, CancellationToken.None, wait);
+            Assert.Equal(expected, Assert.Single(_api.Requests).QueryValue("wait"));
+        }
+
+        [Fact]
+        public async Task Poll_remembers_next_poll_ms()
+        {
+            _api.NextPollMs = 1500;
+            await _client.PollAsync(null, CancellationToken.None);
+            Assert.Equal(1500, _client.LastNextPollMs);
         }
 
         [Fact]

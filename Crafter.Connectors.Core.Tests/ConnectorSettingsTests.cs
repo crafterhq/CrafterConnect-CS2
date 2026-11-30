@@ -36,6 +36,26 @@ namespace Crafter.Connectors.Core.Tests
             Assert.Equal(expected, new ConnectorSettings { CommandDelayMs = configured }.EffectiveCommandDelayMs);
         }
 
+        [Theory]
+        [InlineData("https://api.crafter.net.tr", "wss://api.crafter.net.tr/website/plugin/wss?protocol=3")]
+        [InlineData("https://dev-api.example.test/", "wss://dev-api.example.test/website/plugin/wss?protocol=3")]
+        [InlineData("http://localhost:3000", "ws://localhost:3000/website/plugin/wss?protocol=3")]
+        public void Web_socket_url_comes_from_the_api_url(string api, string expected)
+        {
+            Assert.Equal(expected, new ConnectorSettings { ApiUrl = api }.WebSocketUrl);
+        }
+
+        [Theory]
+        [InlineData("auto", true)]
+        [InlineData("", true)]
+        [InlineData("websocket", true)]
+        [InlineData("http", false)]
+        [InlineData(" HTTP ", false)]
+        public void Transport_http_turns_the_web_socket_off(string transport, bool expected)
+        {
+            Assert.Equal(expected, new ConnectorSettings { Transport = transport }.UseWebSocket);
+        }
+
         [Fact]
         public void Defaults_match_the_protocol()
         {
@@ -46,6 +66,8 @@ namespace Crafter.Connectors.Core.Tests
             Assert.True(settings.OnlineOnly);
             Assert.Equal(250, settings.CommandDelayMs);
             Assert.False(settings.Debug);
+            Assert.Equal("auto", settings.Transport);
+            Assert.True(settings.UseWebSocket);
         }
 
         [Theory]

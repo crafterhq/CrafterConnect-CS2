@@ -352,6 +352,7 @@ namespace Crafter.Connectors.Core.Tests
         [Fact]
         public async Task A_revoked_token_stops_the_loop_after_one_error_line()
         {
+            _settings.Transport = ConnectorSettings.TransportHttp;
             _api.ValidToken = "cct_new_token_after_reconnect";
             _service.Start();
 
@@ -367,6 +368,7 @@ namespace Crafter.Connectors.Core.Tests
         [Fact]
         public async Task An_unreachable_api_is_retried_with_backoff()
         {
+            _settings.Transport = ConnectorSettings.TransportHttp;
             _settings.PollIntervalSeconds = 5;
             _api.Inject("/plugin/v2/events", HttpStatusCode.BadGateway);
             _service.Start();
@@ -381,6 +383,7 @@ namespace Crafter.Connectors.Core.Tests
         [Fact]
         public async Task Rate_limiting_is_retried_with_backoff()
         {
+            _settings.Transport = ConnectorSettings.TransportHttp;
             _settings.PollIntervalSeconds = 5;
             _api.Inject("/plugin/v2/commands", HttpStatusCode.TooManyRequests);
             _service.Start();
@@ -406,7 +409,10 @@ namespace Crafter.Connectors.Core.Tests
         public async Task Connect_saves_the_token_and_starts_delivering()
         {
             _api.ValidToken = null;
-            var settings = new ConnectorSettings { ApiUrl = FakeCrafterApi.BaseUrl, CommandDelayMs = 0 };
+            var settings = new ConnectorSettings
+            {
+                ApiUrl = FakeCrafterApi.BaseUrl, CommandDelayMs = 0, Transport = ConnectorSettings.TransportHttp,
+            };
             _service.Dispose();
             _service = new DeliveryService(_game, () =>
             {

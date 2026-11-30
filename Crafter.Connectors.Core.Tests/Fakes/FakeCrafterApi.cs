@@ -84,6 +84,15 @@ namespace Crafter.Connectors.Core.Tests.Fakes
         public HashSet<string> ExpiredCodes { get; } = new HashSet<string>(StringComparer.Ordinal);
 
         public List<FakeCommand> Commands { get; } = new List<FakeCommand>();
+
+        /// <summary>nextPollMs in poll responses.</summary>
+        public int NextPollMs { get; set; }
+
+        /// <summary>An empty long poll (wait &gt; 0) is held this long before it returns (the real API holds up to 25 s).</summary>
+        public TimeSpan EmptyLongPollHold { get; set; } = TimeSpan.FromMilliseconds(50);
+
+        /// <summary>Lock shared with the fake WebSocket backend (one queue for both transports).</summary>
+        public object Sync => _lock;
         public List<RecordedRequest> Requests { get; } = new List<RecordedRequest>();
         public List<(string CommandId, string Status)> AckLog { get; } = new List<(string, string)>();
         public List<(string CommandId, string Reason)> NackLog { get; } = new List<(string, string)>();
@@ -191,7 +200,7 @@ namespace Crafter.Connectors.Core.Tests.Fakes
                 case "POST /plugin/v2/connect":
                     return Connect(recorded);
                 case "GET /plugin/v2/commands":
-                    return Authorized(recorded) ?? Poll(recorded);
+                    return Authorized(recorded) ?? await PollAsync(recorded, cancellationToken).ConfigureAwait(false);
                 case "POST /plugin/v2/acks":
                     return Authorized(recorded) ?? Acks(recorded);
                 case "POST /plugin/v2/events":
@@ -211,7 +220,8 @@ namespace Crafter.Connectors.Core.Tests.Fakes
         {
             var body = request.Json;
             var code = body?["code"]?.GetValue<string>() ?? "";
-            if (body?["protocol"]?.GetValue<int>() != 2)
+            var protocol = body?["protocol"]?.GetValue<int>();
+            if (protocol != 2 && protocol != 3)
                 return Respond((HttpStatusCode)426, Error("plugin_protocol_unsupported"));
             if (ExpiredCodes.Contains(code)) return Respond(HttpStatusCode.Gone, Error("link_code_expired"));
             if (!ValidCodes.Contains(code)) return Respond(HttpStatusCode.BadRequest, Error("link_code_invalid"));
@@ -223,13 +233,22 @@ namespace Crafter.Connectors.Core.Tests.Fakes
                 serverId = "srv_1",
                 serverToken = IssuedToken,
                 identityType = "steam64",
-                wsUrl = "wss://api.test.crafter.local/website/plugin/wss?protocol=2",
+                wsUrl = "wss://api.test.crafter.local/website/plugin/wss?protocol=" + protocol,
                 pollUrl = BaseUrl + "/plugin/v2/commands",
                 store = new { name = "Example Store" },
             }));
         }
 
-        private HttpResponseMessage Poll(RecordedRequest request)
+        private async Task<HttpResponseMessage> PollAsync(RecordedRequest request, CancellationToken cancellationToken)
+        {
+            var response = Poll(request, out var count);
+            var wait = int.TryParse(request.QueryValue("wait"), out var seconds) ? seconds : 0;
+            if (count == 0 && wait > 0 && EmptyLongPollHold > TimeSpan.Zero)
+                await Task.Delay(EmptyLongPollHold, cancellationToken).ConfigureAwait(false);
+            return response;
+        }
+
+        private HttpResponseMessage Poll(RecordedRequest request, out int count)
         {
             var limit = int.TryParse(request.QueryValue("limit"), out var parsed) ? Math.Clamp(parsed, 1, 100) : 50;
             var players = request.QueryValue("players");
@@ -260,12 +279,19 @@ namespace Crafter.Connectors.Core.Tests.Fakes
                     handedOut.Add(item);
                 }
             }
-            return Respond(HttpStatusCode.OK, JsonSerializer.Serialize(new { commands = handedOut, nextPollMs = 0 }));
+            count = handedOut.Count;
+            return Respond(HttpStatusCode.OK, JsonSerializer.Serialize(new { commands = handedOut, nextPollMs = NextPollMs }));
         }
 
         private HttpResponseMessage Acks(RecordedRequest request)
         {
-            var body = request.Json;
+            var accepted = ApplyAcks(request.Json);
+            return Respond(HttpStatusCode.OK, JsonSerializer.Serialize(new { accepted }));
+        }
+
+        /// <summary>Applies an acks / nacks body (HTTP acks, WebSocket ack, hello.resume); returns the accepted count.</summary>
+        public int ApplyAcks(JsonNode? body)
+        {
             var accepted = 0;
             lock (_lock)
             {
@@ -294,7 +320,24 @@ namespace Crafter.Connectors.Core.Tests.Fakes
                     accepted++;
                 }
             }
-            return Respond(HttpStatusCode.OK, JsonSerializer.Serialize(new { accepted }));
+            return accepted;
+        }
+
+        /// <summary>The command object of GET /plugin/v2/commands (also the data of a WebSocket command).</summary>
+        public static Dictionary<string, object?> Payload(FakeCommand command)
+        {
+            var item = new Dictionary<string, object?>
+            {
+                ["commandId"] = command.CommandId,
+                ["command"] = command.Command,
+                ["player"] = command.Player,
+                ["identity"] = command.Player == null
+                    ? null
+                    : new Dictionary<string, string?> { ["type"] = command.IdentityType, ["value"] = command.Player },
+            };
+            if (command.RequireOnline != null) item["requireOnline"] = command.RequireOnline;
+            if (command.Connector != null) item["connector"] = command.Connector;
+            return item;
         }
 
         private HttpResponseMessage EventsEndpoint(RecordedRequest request)
