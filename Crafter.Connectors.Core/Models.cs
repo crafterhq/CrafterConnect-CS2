@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using System.Text.Json.Serialization;
 
 namespace Crafter.Connectors.Core
@@ -14,6 +15,30 @@ namespace Crafter.Connectors.Core
         public bool OnlineOnly { get; set; } = true;
         public int CommandDelayMs { get; set; } = 250;
         public bool Debug { get; set; }
+
+        /// <summary>
+        /// <c>auto</c> (default): WebSocket protocol 3 with automatic HTTP long-poll fallback. <c>http</c>: HTTP long-poll
+        /// only (for hosts whose proxy blocks WebSockets).
+        /// </summary>
+        public string Transport { get; set; } = TransportAuto;
+
+        public const string TransportAuto = "auto";
+        public const string TransportHttp = "http";
+
+        public bool UseWebSocket =>
+            !string.Equals(Transport?.Trim(), TransportHttp, System.StringComparison.OrdinalIgnoreCase);
+
+        /// <summary><c>apiUrl</c> with https→wss (http→ws) plus the protocol 3 path (section 9.1).</summary>
+        public string WebSocketUrl
+        {
+            get
+            {
+                var api = NormalizedApiUrl;
+                if (api.StartsWith("https://", System.StringComparison.OrdinalIgnoreCase)) api = "wss://" + api.Substring(8);
+                else if (api.StartsWith("http://", System.StringComparison.OrdinalIgnoreCase)) api = "ws://" + api.Substring(7);
+                return api + "/website/plugin/wss?protocol=3";
+            }
+        }
 
         public string NormalizedApiUrl =>
             string.IsNullOrWhiteSpace(ApiUrl) ? DefaultApiUrl : ApiUrl.Trim().TrimEnd('/');
@@ -38,6 +63,41 @@ namespace Crafter.Connectors.Core
 
         /// <summary>Game-specific slot / user id (CS2 #userid), otherwise null.</summary>
         public string? UserId { get; set; }
+    }
+
+    /// <summary>Answer to the <c>server.status</c> request (section 9.9); only the counts are required.</summary>
+    public sealed class ServerStatus
+    {
+        public int Online { get; set; }
+        public int MaxPlayers { get; set; }
+        public string? GameVersion { get; set; }
+        public string? Map { get; set; }
+        public long? UptimeSeconds { get; set; }
+        public double? Tps { get; set; }
+    }
+
+    /// <summary>Output of <c>console.exec</c>.</summary>
+    public sealed class ConsoleOutput
+    {
+        public IReadOnlyList<string> Lines { get; set; } = new List<string>();
+    }
+
+    /// <summary>Optional: extra facts for <c>server.status</c> (map, uptime, tps). Read on the game thread by the adapter.</summary>
+    public interface IServerStatusProvider
+    {
+        Task<ServerStatus> GetServerStatusAsync();
+    }
+
+    /// <summary>
+    /// Optional: the <c>console</c> capability. Only advertised when the adapter implements this and
+    /// <see cref="ConsoleEnabled"/> is true (opt-in by the server admin).
+    /// </summary>
+    public interface IConsoleProvider
+    {
+        bool ConsoleEnabled { get; }
+
+        /// <summary>Runs a console command on the game thread and returns what it printed.</summary>
+        Task<ConsoleOutput> RunConsoleAsync(string command);
     }
 
     /// <summary>Server facts sent on connect.</summary>
@@ -86,6 +146,9 @@ namespace Crafter.Connectors.Core
     {
         [JsonPropertyName("commands")]
         public List<PendingCommand>? Commands { get; set; }
+
+        [JsonPropertyName("nextPollMs")]
+        public int? NextPollMs { get; set; }
     }
 
     internal sealed class ConnectResponse

@@ -41,6 +41,19 @@ namespace Crafter.Connectors.Core
         }
 
         /// <summary>
+        /// Input rule for <c>console.exec</c> (section 9.9): one line, no control characters, at most 512 characters.
+        /// </summary>
+        public static bool IsSafeConsoleInput(string? command)
+        {
+            if (string.IsNullOrWhiteSpace(command) || command!.Length > 512) return false;
+            foreach (var ch in command)
+            {
+                if (char.IsControl(ch) || ch == '\u2028' || ch == '\u2029' || ch == '\u0085') return false;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Fills the variables. Returns the command, or null with <paramref name="failure"/> set to a nack reason.
         /// A variable whose value is null (for example {userid} on a game without slots) is unknown_variable.
         /// </summary>

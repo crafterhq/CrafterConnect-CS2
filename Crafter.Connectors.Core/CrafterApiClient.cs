@@ -57,7 +57,8 @@ namespace Crafter.Connectors.Core
         {
             _settings = settings;
             _http = handler == null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-            _http.Timeout = TimeSpan.FromSeconds(30);
+            // Long polls hold the request up to 25 s
+            _http.Timeout = TimeSpan.FromSeconds(45);
             _http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
         }
 
@@ -94,8 +95,8 @@ namespace Crafter.Connectors.Core
                 ["game"] = game,
                 ["platform"] = platform,
                 ["pluginVersion"] = pluginVersion,
-                ["protocol"] = 2,
-                ["transport"] = "http_poll",
+                ["protocol"] = 3,
+                ["transport"] = _settings().UseWebSocket ? "ws" : "http_poll",
                 ["server"] = new Dictionary<string, object?>
                 {
                     ["name"] = server.Name,
@@ -133,14 +134,19 @@ namespace Crafter.Connectors.Core
             };
         }
 
+        /// <summary><c>nextPollMs</c> of the last poll response (0 = poll again at once).</summary>
+        public int LastNextPollMs { get; private set; }
+
         /// <summary>
-        /// GET /plugin/v2/commands. <paramref name="onlinePlayers"/> null = every pending command; an empty list =
-        /// nobody online (only player-less commands).
+        /// GET /plugin/v2/commands as a long poll: returns as soon as a command is queued or after
+        /// <paramref name="waitSeconds"/> (0–25). <paramref name="onlinePlayers"/> null = every pending command; an
+        /// empty list = nobody online (only player-less commands).
         /// </summary>
         public async Task<IReadOnlyList<PendingCommand>> PollAsync(
-            IReadOnlyCollection<string>? onlinePlayers, CancellationToken cancellationToken)
+            IReadOnlyCollection<string>? onlinePlayers, CancellationToken cancellationToken, int waitSeconds = 25)
         {
-            var query = "/plugin/v2/commands?limit=50&wait=0";
+            var wait = waitSeconds < 0 ? 0 : waitSeconds > 25 ? 25 : waitSeconds;
+            var query = "/plugin/v2/commands?limit=50&wait=" + wait;
             if (onlinePlayers != null)
                 query += "&players=" + Uri.EscapeDataString(string.Join(",", onlinePlayers.Take(200)));
             using var request = Authorized(HttpMethod.Get, query);
@@ -148,6 +154,7 @@ namespace Crafter.Connectors.Core
             EnsureOk(response);
             var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             var parsed = JsonSerializer.Deserialize<PollResponse>(text, Json);
+            LastNextPollMs = Math.Max(0, Math.Min(parsed?.NextPollMs ?? 0, 60000));
             return (IReadOnlyList<PendingCommand>?)parsed?.Commands ?? Array.Empty<PendingCommand>();
         }
 
