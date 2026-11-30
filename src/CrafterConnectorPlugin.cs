@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -26,6 +27,11 @@ namespace Crafter.Connectors.Cs2
         [JsonPropertyName("serverToken")]
         public string ServerToken { get; set; } = "";
 
+        /// <summary>auto = WebSocket with HTTP long-poll fallback; http = HTTP long-poll only.</summary>
+        [JsonPropertyName("transport")]
+        public string Transport { get; set; } = ConnectorSettings.TransportAuto;
+
+        /// <summary>HTTP mode: pause after a failed or busy cycle (min 5).</summary>
         [JsonPropertyName("pollIntervalSeconds")]
         public int PollIntervalSeconds { get; set; } = 10;
 
@@ -49,9 +55,9 @@ namespace Crafter.Connectors.Cs2
         public string? ServerToken { get; set; }
     }
 
-    public sealed class CrafterConnectorPlugin : BasePlugin, IPluginConfig<CrafterConfig>, IGameAdapter
+    public sealed class CrafterConnectorPlugin : BasePlugin, IPluginConfig<CrafterConfig>, IGameAdapter, IServerStatusProvider
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         public override string ModuleName => "Crafter Connector";
         public override string ModuleVersion => Version;
@@ -93,6 +99,7 @@ namespace Crafter.Connectors.Cs2
         {
             ApiUrl = Config.ApiUrl,
             ServerToken = ConnectorSettings.ResolveToken(Config.ServerToken, _state.ServerToken),
+            Transport = Config.Transport,
             PollIntervalSeconds = Config.PollIntervalSeconds,
             OnlineOnly = Config.OnlineOnly,
             CommandDelayMs = Config.CommandDelayMs,
@@ -147,7 +154,36 @@ namespace Crafter.Connectors.Cs2
             var settings = CurrentSettings();
             command.ReplyToCommand(
                 $"[Crafter] v{Version}, linked: {!string.IsNullOrWhiteSpace(settings.ServerToken)} " +
-                $"(token {DeliveryService.TokenPrefix(settings.ServerToken)}), running: {_delivery?.IsRunning == true}");
+                $"(token {DeliveryService.TokenPrefix(settings.ServerToken)}), running: {_delivery?.IsRunning == true}, " +
+                $"transport: {_delivery?.TransportStatus ?? "stopped"}");
+        }
+
+        /// <summary>player.join for online-only push (runs on the game thread; the delivery service does not block).</summary>
+        [GameEventHandler]
+        public HookResult OnPlayerConnectFull(EventPlayerConnectFull @event, GameEventInfo info)
+        {
+            var player = ToOnlinePlayer(@event.Userid);
+            if (player != null) _delivery?.NotifyPlayerJoined(player);
+            return HookResult.Continue;
+        }
+
+        [GameEventHandler]
+        public HookResult OnPlayerDisconnect(EventPlayerDisconnect @event, GameEventInfo info)
+        {
+            var player = ToOnlinePlayer(@event.Userid);
+            if (player != null) _delivery?.NotifyPlayerLeft(player);
+            return HookResult.Continue;
+        }
+
+        private static OnlinePlayer? ToOnlinePlayer(CCSPlayerController? p)
+        {
+            if (p == null || !p.IsValid || p.IsBot || p.IsHLTV || p.SteamID == 0) return null;
+            return new OnlinePlayer
+            {
+                SteamId64 = p.SteamID.ToString(),
+                Name = p.PlayerName ?? "",
+                UserId = p.UserId?.ToString(),
+            };
         }
 
         public void SaveToken(string serverToken, string serverId)
@@ -189,15 +225,20 @@ namespace Crafter.Connectors.Cs2
         private static readonly TimeSpan GameThreadTimeout = TimeSpan.FromSeconds(10);
 
         public Task<IReadOnlyList<OnlinePlayer>> GetOnlinePlayersAsync() =>
-            OnGameThread<IReadOnlyList<OnlinePlayer>>(() => Utilities.GetPlayers()
-                .Where(p => p != null && p.IsValid && !p.IsBot && !p.IsHLTV && p.SteamID != 0)
-                .Select(p => new OnlinePlayer
-                {
-                    SteamId64 = p.SteamID.ToString(),
-                    Name = p.PlayerName ?? "",
-                    UserId = p.UserId?.ToString(),
-                })
-                .ToList());
+            OnGameThread<IReadOnlyList<OnlinePlayer>>(CurrentPlayers);
+
+        private static IReadOnlyList<OnlinePlayer> CurrentPlayers() =>
+            Utilities.GetPlayers().Select(ToOnlinePlayer).Where(p => p != null).Select(p => p!).ToList();
+
+        /// <summary>server.status: counts, map and process uptime (read on the game thread).</summary>
+        public Task<ServerStatus> GetServerStatusAsync() =>
+            OnGameThread(() => new ServerStatus
+            {
+                Online = CurrentPlayers().Count,
+                MaxPlayers = Server.MaxPlayers,
+                Map = Server.MapName,
+                UptimeSeconds = (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds,
+            });
 
         public Task ExecuteAsync(string command) =>
             OnGameThread<bool>(() =>

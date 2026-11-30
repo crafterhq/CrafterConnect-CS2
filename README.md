@@ -6,7 +6,8 @@ Delivers Crafter store purchases to a CS2 server. Protocol: backend `docs/archit
 
 - CS2 dedicated server with [Metamod:Source](https://www.sourcemm.net/) and
   [CounterStrikeSharp](https://docs.cssharp.dev/) installed.
-- Outbound HTTPS to the Crafter API.
+- Outbound HTTPS and WebSocket (wss, port 443) to the Crafter API. Without WebSocket the connector still works over
+  HTTP long-poll.
 
 ## Install
 
@@ -33,10 +34,31 @@ joins. Set `sv_hibernate_when_empty 0` if purchases for player-less commands mus
 | --- | --- | --- |
 | `apiUrl` | `https://api.crafter.net.tr` | Crafter API base URL |
 | `serverToken` | empty | Optional: paste a token instead of running the connect command (wins over the saved one) |
-| `pollIntervalSeconds` | `10` | Seconds between polls (min 5) |
+| `transport` | `auto` | `auto`: WebSocket with automatic HTTP long-poll fallback; `http`: HTTP long-poll only |
+| `pollIntervalSeconds` | `10` | HTTP mode: pause after a failed or busy cycle (min 5); long polls run back to back |
 | `onlineOnly` | `true` | Deliver only to players who are on the server |
 | `commandDelayMs` | `250` | Pause between commands |
 | `debug` | `false` | Verbose logs |
+
+## Transport
+
+The connector talks to Crafter over **WebSocket protocol 3** (backend `docs/architecture/game-connectors.md` section 9)
+and falls back to **HTTP long-poll** by itself:
+
+- Start: WebSocket to `wss://<api>/website/plugin/wss?protocol=3` with the token in the `Authorization` header (never
+  in the URL). Purchases are pushed the moment they are paid; acks, player joins/quits and a ping every 25 s go over
+  the same socket. The backend can ask the server for its player list, a player's online state and the server status.
+- Reconnect: backoff 1 s, 2 s, 4 s … 60 s with jitter, reset after a minute of uptime. Close codes from the backend
+  are honoured (4003 store unavailable → 5 min, 4009 another process uses the same token → warning, ≥ 60 s, …).
+- Fallback: after 3 failed handshakes in a row (proxy or firewall without WebSocket support) or close 4004 it switches
+  to `GET /plugin/v2/commands?wait=25` long-poll and tries the WebSocket again every 5 min (30 min after 4004). When the
+  WebSocket is back the current long poll finishes and HTTP stops. Nothing is lost or run twice in the switch: the
+  executed-command journal and the in-flight set skip duplicates, unconfirmed acks are resent.
+- Revocation (close 4001 or HTTP 401) stops both transports with one log line; run the connect command again.
+- `transport: http` (config) skips the WebSocket entirely.
+
+The status command shows the transport in use, e.g. `transport: websocket (session ws_…)` or
+`transport: http long-poll (WebSocket retry in 4 min)`.
 
 ## Product commands
 
@@ -74,14 +96,17 @@ buyer account.
    `"debug": true`, then `css_plugins reload CrafterConnector`.
 4. **Link.** dev-app.crafter.net.tr → the store → *Servers → Connect server* → Counter-Strike 2 → copy the code.
    On the server console: `css_crafter_connect <CODE>`. Expect `[Crafter] Linked to store "<store>" (token cct_xxxx…)`
-   and `[Crafter] Delivery started (token cct_xxxx…, poll every 10s, online-only True)`. The server shows as
-   online in the panel within ~30 s. `data/state.json` exists; the full token appears nowhere in the console log.
+   and `[Crafter] Delivery started (token cct_xxxx…, transport websocket with http fallback, online-only True)` and
+   `[Crafter] Connected over WebSocket (session ws_…)`. The server shows as online in the panel within a few seconds. `data/state.json` exists; the full token appears nowhere in the console log.
 5. **Product.** Create a test product (kind `vip`) on that server with the command `say crafter test {steamid64}`.
 6. **Purchase.** Join the server with the Steam account, buy the product on the dev storefront (test payment).
-   Within ~10 s: `[Crafter] 1 command(s) received.`, the `say` line with your SteamID64, `[Crafter] Delivered cmd_…`.
+   Within a second: the `say` line with your SteamID64, `[Crafter] Delivered cmd_…`.
    The order shows as delivered in the panel.
-7. **Online-only.** Leave the server, buy again: nothing runs. Join: it runs within one poll.
+7. **Online-only.** Leave the server, buy again: nothing runs. Join: it runs right away (player.join → push).
 8. **Exactly once.** `css_plugins reload CrafterConnector` right after a delivery: the command does not run again.
-9. **Revoke.** Delete the server in the panel: one `[Crafter] The server token was revoked …` line, polling stops.
+9. **Revoke.** Delete the server in the panel: one `[Crafter] The server token was revoked …` line, nothing reconnects.
+11. **Fallback.** Set `"apiUrl"` to a URL whose proxy blocks WebSockets (or block outbound wss): after 3 attempts
+    `[Crafter] WebSocket unavailable …; using HTTP long-poll …`, purchases still arrive; restore it and within 5 min
+    `[Crafter] WebSocket is back; leaving HTTP long-poll mode.`
 10. **Hibernation.** With `sv_hibernate_when_empty 1` and nobody online, a player-less command waits until someone
     joins (no error, no nack).
