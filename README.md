@@ -1,6 +1,45 @@
-# Crafter Connector for Counter-Strike 2 (CounterStrikeSharp)
+# CrafterConnect for Counter-Strike 2
 
-Delivers Crafter store purchases to a CS2 server. Protocol: backend `docs/architecture/game-connectors.md`.
+Crafter store connector for Counter-Strike 2 (CounterStrikeSharp). It delivers purchases from your [Crafter](https://crafter.net.tr) store to
+your game server in real time over WebSocket (automatic HTTP long-poll fallback), with online-only delivery and
+exactly-once command execution.
+
+**Requires:** CS2 server with Metamod:Source and CounterStrikeSharp.
+
+## Install
+
+Download the files from [GitHub Releases](https://github.com/crafterhq/CrafterConnect-CS2/releases/latest):
+
+| File | Where it goes |
+| :-- | :-- |
+| `crafter-connector-cs2-1.1.0.zip` | unzip into the server's `game/csgo/` folder (creates `addons/counterstrikesharp/plugins/CrafterConnector/CrafterConnector.dll`) |
+
+## Connect
+
+1. In the Crafter panel open **Servers → Connect server**, choose Counter-Strike 2 and copy the link code (`XXXX-XXXX`, valid
+   15 minutes, single use).
+2. Run on the **server console** (not in game):
+
+   ```
+   css_crafter_connect XXXX-XXXX
+   ```
+
+3. `css_crafter_status` shows whether the server is linked and which transport it uses. The server token is stored locally;
+   keep that file private.
+
+Config file: `game/csgo/addons/counterstrikesharp/configs/plugins/CrafterConnector/CrafterConnector.json`. Every key is described under *Config* below.
+
+## Links
+
+- Documentation: https://docs.crafter.net.tr/en/guide/game-servers/cs2
+- Support and store: https://crafter.net.tr
+- Releases: https://github.com/crafterhq/CrafterConnect-CS2/releases
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+- License: [MIT](LICENSE)
+
+---
+
+Delivers Crafter store purchases to a CS2 server. Protocol: Crafter game connector protocol 3.
 
 ## Requirements
 
@@ -9,9 +48,9 @@ Delivers Crafter store purchases to a CS2 server. Protocol: backend `docs/archit
 - Outbound HTTPS and WebSocket (wss, port 443) to the Crafter API. Without WebSocket the connector still works over
   HTTP long-poll.
 
-## Install
+## Install in detail
 
-1. Build `src/CrafterConnector.csproj` (or take `CrafterConnector.dll` from the CI artifact of this repository).
+1. Build `src/CrafterConnector.csproj` (or take `CrafterConnector.dll` from the latest GitHub release).
 2. Copy `CrafterConnector.dll` to `game/csgo/addons/counterstrikesharp/plugins/CrafterConnector/`.
 3. Start the server once. The config `game/csgo/addons/counterstrikesharp/configs/plugins/CrafterConnector/CrafterConnector.json`
    is created.
@@ -42,7 +81,7 @@ joins. Set `sv_hibernate_when_empty 0` if purchases for player-less commands mus
 
 ## Transport
 
-The connector talks to Crafter over **WebSocket protocol 3** (backend `docs/architecture/game-connectors.md` section 9)
+The connector talks to Crafter over **WebSocket protocol 3** (protocol 3)
 and falls back to **HTTP long-poll** by itself:
 
 - Start: WebSocket to `wss://<api>/website/plugin/wss?protocol=3` with the token in the `Authorization` header (never
@@ -80,33 +119,3 @@ knives, gloves, agents, stickers, weapon paints, inventory items, cases or keys.
 ## Logs
 
 Logs start with `[Crafter]` and show only the first 8 characters of the token.
-
-## Manual smoke test (dev)
-
-Run before a release, on a throwaway server. Needs a dev store with the CS2 flag on and a Steam account linked to the
-buyer account.
-
-1. **Server.** SteamCMD, anonymous: `app_update 730 validate` (CS2 dedicated server, ~60 GB disk, 4 GB RAM is
-   enough for an empty test server). Install Metamod:Source 2.x and the CounterStrikeSharp *with runtime* build,
-   start with `+map de_dust2 -dedicated -port 27015`. `meta list` shows CounterStrikeSharp.
-2. **Plugin.** Copy `CrafterConnector.dll` from the CI artifact (`connectors/cs2/`) to
-   `addons/counterstrikesharp/plugins/CrafterConnector/`. Expect in the console:
-   `[Crafter] Not linked yet. Create a link code in the Crafter panel and run the connect command.`
-3. **Config.** In `configs/plugins/CrafterConnector/CrafterConnector.json` set `"apiUrl": "https://dev-api.crafter.net.tr"`,
-   `"debug": true`, then `css_plugins reload CrafterConnector`.
-4. **Link.** dev-app.crafter.net.tr → the store → *Servers → Connect server* → Counter-Strike 2 → copy the code.
-   On the server console: `css_crafter_connect <CODE>`. Expect `[Crafter] Linked to store "<store>" (token cct_xxxx…)`
-   and `[Crafter] Delivery started (token cct_xxxx…, transport websocket with http fallback, online-only True)` and
-   `[Crafter] Connected over WebSocket (session ws_…)`. The server shows as online in the panel within a few seconds. `data/state.json` exists; the full token appears nowhere in the console log.
-5. **Product.** Create a test product (kind `vip`) on that server with the command `say crafter test {steamid64}`.
-6. **Purchase.** Join the server with the Steam account, buy the product on the dev storefront (test payment).
-   Within a second: the `say` line with your SteamID64, `[Crafter] Delivered cmd_…`.
-   The order shows as delivered in the panel.
-7. **Online-only.** Leave the server, buy again: nothing runs. Join: it runs right away (player.join → push).
-8. **Exactly once.** `css_plugins reload CrafterConnector` right after a delivery: the command does not run again.
-9. **Revoke.** Delete the server in the panel: one `[Crafter] The server token was revoked …` line, nothing reconnects.
-11. **Fallback.** Set `"apiUrl"` to a URL whose proxy blocks WebSockets (or block outbound wss): after 3 attempts
-    `[Crafter] WebSocket unavailable …; using HTTP long-poll …`, purchases still arrive; restore it and within 5 min
-    `[Crafter] WebSocket is back; leaving HTTP long-poll mode.`
-10. **Hibernation.** With `sv_hibernate_when_empty 1` and nobody online, a player-less command waits until someone
-    joins (no error, no nack).

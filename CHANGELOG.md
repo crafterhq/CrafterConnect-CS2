@@ -2,7 +2,7 @@
 
 ## 1.1.0
 
-- WebSocket protocol 3 (#673): purchases are pushed instantly; hello / welcome handshake with resume of unconfirmed
+- WebSocket protocol 3: purchases are pushed instantly; hello / welcome handshake with resume of unconfirmed
   acks, batched acks confirmed by the backend, ping every 25 s, dead-socket detection after 75 s, every close code
   handled as specified (4001 stops, 4003 5 min, 4009 warning, …), backoff 1 s … 60 s with jitter.
 - Automatic HTTP fallback: after 3 failed handshakes or close 4004 the connector long-polls

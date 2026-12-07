@@ -20,7 +20,7 @@
 
   <ItemGroup>
     <!-- Game-independent protocol core, compiled into this assembly -->
-    <Compile Include="../../shared/Crafter.Connectors.Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+    <Compile Include="../shared/Crafter.Connectors.Core/*.cs" Link="Core/%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>
